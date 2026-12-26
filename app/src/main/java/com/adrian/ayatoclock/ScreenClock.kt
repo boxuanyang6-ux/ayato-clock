@@ -151,6 +151,21 @@ fun ScreenClock(use24hInit: Boolean, showSecondsInit: Boolean, onExit: () -> Uni
     var showCityPicker by remember { mutableStateOf(false) }
     var contentMode by remember { mutableIntStateOf(p.getInt("sc_content", 0)) } // 0歌曲 1格言
     var customMotto by remember { mutableStateOf(p.getString("sc_motto", "") ?: "") }
+    var mottoProvider by remember { mutableIntStateOf(p.getInt("sc_motto_provider", 1)) }
+    var showProviderPicker by remember { mutableStateOf(false) }
+    var mottoRefresh by remember { mutableIntStateOf(0) }
+    var onlineMotto by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var mottoLoading by remember { mutableStateOf(false) }
+    var favorites by remember {
+        mutableStateOf((p.getString("sc_favorites", "") ?: "").split("\n").filter { it.isNotBlank() })
+    }
+    LaunchedEffect(mottoProvider, mottoRefresh, contentMode) {
+        if (contentMode == 1 && mottoProvider in 1..3) {
+            mottoLoading = true
+            onlineMotto = fetchMotto(mottoProvider)
+            mottoLoading = false
+        }
+    }
     fun save(block: android.content.SharedPreferences.Editor.() -> Unit) { p.edit().apply(block).apply() }
 
     val info = activeNow()
@@ -237,7 +252,14 @@ fun ScreenClock(use24hInit: Boolean, showSecondsInit: Boolean, onExit: () -> Uni
             if (contentMode == 1) {
                 Spacer(Modifier.height(18.dp))
                 val dayIndex = (now.toLocalDate().toEpochDay() % MOTTOS.size).toInt()
-                val motto = if (customMotto.isNotBlank()) customMotto to "" else MOTTOS[dayIndex]
+                val motto = when (mottoProvider) {
+                    1, 2, 3 -> onlineMotto ?: MOTTOS[dayIndex]
+                    4 -> customMotto.ifBlank { MOTTOS[dayIndex].first } to ""
+                    5 -> if (favorites.isEmpty()) "还没有收藏, 点下方 ♡ 收藏当前格言" to ""
+                        else favorites[(now.toLocalDate().toEpochDay() % favorites.size).toInt()]
+                            .split("|").let { it[0] to it.getOrElse(1) { "" } }
+                    else -> MOTTOS[dayIndex]
+                }
                 AnimatedContent(targetState = motto, label = "motto",
                     transitionSpec = {
                         (fadeIn(tween(700)) + slideInVertically(tween(700)) { it / 3 }) togetherWith
@@ -252,6 +274,25 @@ fun ScreenClock(use24hInit: Boolean, showSecondsInit: Boolean, onExit: () -> Uni
                             Spacer(Modifier.height(10.dp))
                             Text("—— $author", color = palette.sub, fontSize = 15.sp)
                         }
+                    }
+                }
+                if (mottoLoading) {
+                    Spacer(Modifier.height(8.dp))
+                    LyricsLoading(Modifier.height(50.dp), dark = appearance != 2)
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.Center) {
+                    TextButton(onClick = { Haptics.tick(view); mottoRefresh++ }) {
+                        Text("↻ 换一句", color = palette.sub)
+                    }
+                    val favKey = motto.first + "|" + motto.second
+                    TextButton(onClick = {
+                        Haptics.confirm(view)
+                        favorites = if (favKey in favorites) favorites - favKey else favorites + favKey
+                        save { putString("sc_favorites", favorites.joinToString("\n")) }
+                    }) {
+                        Text(if (favKey in favorites) "♥ 已收藏" else "♡ 收藏",
+                            color = if (favKey in favorites) palette.accent else palette.sub)
                     }
                 }
             } else if (info != null) {
@@ -368,11 +409,15 @@ fun ScreenClock(use24hInit: Boolean, showSecondsInit: Boolean, onExit: () -> Uni
                                     }
                                 }
                                 if (contentMode == 1) {
-                                    OutlinedTextField(customMotto, {
+                                    OutlinedButton(onClick = { showProviderPicker = true },
+                                        Modifier.fillMaxWidth()) {
+                                        Text("格言服务: ${MOTTO_PROVIDERS[mottoProvider]}")
+                                    }
+                                    if (mottoProvider == 4) OutlinedTextField(customMotto, {
                                         customMotto = it; save { putString("sc_motto", it) }
                                     }, label = { Text("自定义格言 (留空用每日一句)") },
                                         modifier = Modifier.fillMaxWidth(), maxLines = 3)
-                                    Text("内置 ${MOTTOS.size} 句经典格言, 每天自动换一句。",
+                                    Text("在线服务失败时自动用内置格言兜底, 点 ↻ 可换一句。",
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                                 } else {
                                     Text("显示正在播放的歌曲与同步歌词。",
@@ -452,6 +497,29 @@ fun ScreenClock(use24hInit: Boolean, showSecondsInit: Boolean, onExit: () -> Uni
         }
     }
 
+    if (showProviderPicker) {
+        AlertDialog(onDismissRequest = { showProviderPicker = false },
+            title = { Text("格言提供服务") },
+            text = {
+                Column {
+                    MOTTO_PROVIDERS.forEachIndexed { i, label ->
+                        Row(Modifier.fillMaxWidth().clickable {
+                            Haptics.tick(view)
+                            mottoProvider = i
+                            save { putInt("sc_motto_provider", i) }
+                            showProviderPicker = false
+                        }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(mottoProvider == i, onClick = null)
+                            Spacer(Modifier.width(14.dp))
+                            Text(label, fontSize = 17.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showProviderPicker = false }) { Text("取消") }
+            })
+    }
     if (showCityPicker) {
         AlertDialog(onDismissRequest = { showCityPicker = false },
             title = { Text("管理城市") },

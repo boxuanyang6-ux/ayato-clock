@@ -104,13 +104,13 @@ fun App() {
         ScreenClock(use24h, showSeconds) { screenClock = false }
         return
     }
-    val tabs = listOf("时钟", "闹钟", "秒表", "计时", "音乐", "屏显")
+    val tabs = listOf("时钟", "闹钟", "秒表", "计时", "音乐", "屏显", "工具")
     Scaffold(
         bottomBar = {
             NavigationBar {
                 tabs.forEachIndexed { i, label ->
                     NavigationBarItem(selected = tab == i, onClick = { tab = i; Haptics.tick(view) },
-                        icon = { Text(listOf("◷", "⏰", "⏱", "◔", "♪", "▦")[i], fontSize = 18.sp) },
+                        icon = { Text(listOf("◷", "⏰", "⏱", "◔", "♪", "▦", "✦")[i], fontSize = 18.sp) },
                         label = { Text(label) })
                 }
             }
@@ -127,6 +127,7 @@ fun App() {
                 3 -> TimerScreen()
                 4 -> MusicScreen()
                 5 -> ScreenClockEntry { screenClock = true }
+                6 -> ToolsScreen()
             }
         }
     }
