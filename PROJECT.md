@@ -18,3 +18,10 @@
 - Flyme 后台限制下闹钟准时性、锁屏全屏响铃、屏保入口、动态取色效果
 - v1.2 音乐: MediaSession 连接其他音乐软件 + LRCLIB 同步歌词 + 本地音乐播放; 屏显显示歌词行
 - 发布到 GitHub (Adrian 要求)
+
+## 发布记录
+- GitHub: https://github.com/boxuanyang6-ux/ayato-clock (公开, main)
+- v1.0.0 APK sha256 d3173ce149a8c5525f539207bd2b856a8830bf240d15bd17ebc449776f6acd43
+- v1.1.0 APK sha256 5619ba04e55c3f38e091ce2a3be7ead70c02a1fc3b556a2dceeb67ad4ec55af8
+- 单元测试 5 个全过; 签名 v2 验证通过; 零 Java 文件
+- 注意: gradle-wrapper.jar 为二进制, 未随快照推送, 仓库内 gradlew 需补 jar 才能用

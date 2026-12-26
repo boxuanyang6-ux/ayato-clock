@@ -290,6 +290,22 @@ class ClockWidget : AppWidgetProvider() {
     }
 }
 
+object Haptics {
+    fun tap(view: android.view.View) {
+        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+    }
+    fun confirm(view: android.view.View) {
+        if (Build.VERSION.SDK_INT >= 30)
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+        else view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+    }
+    fun tick(view: android.view.View) {
+        if (Build.VERSION.SDK_INT >= 34)
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.SEGMENT_TICK)
+        else view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+}
+
 fun openExactAlarmSettings(ctx: Context) {
     if (Build.VERSION.SDK_INT >= 31) {
         try {

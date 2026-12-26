@@ -9,7 +9,8 @@ import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -62,13 +64,42 @@ fun activeNow(): NowInfo? {
 }
 
 @Composable
-fun rememberLyrics(title: String, artist: String, durationMs: Long): List<Pair<Long, String>> {
+fun rememberLyrics(title: String, artist: String, durationMs: Long): Pair<List<Pair<Long, String>>, Boolean> {
     val ctx = LocalContext.current
     var lines by remember(title, artist) { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    var loading by remember(title, artist) { mutableStateOf(title.isNotBlank()) }
     LaunchedEffect(title, artist) {
+        loading = title.isNotBlank()
         lines = if (title.isBlank()) emptyList() else Lyrics.fetch(ctx, title, artist, durationMs)
+        loading = false
     }
-    return lines
+    return lines to loading
+}
+
+@Composable
+fun LyricsLoading(modifier: Modifier = Modifier, dark: Boolean = false) {
+    val transition = rememberInfiniteTransition(label = "lyricLoading")
+    val alpha by transition.animateFloat(0.35f, 1f,
+        infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "alpha")
+    var dots by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { delay(350); dots = (dots + 1) % 4 } }
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) { i ->
+                    val scale by transition.animateFloat(0.6f, 1.25f,
+                        infiniteRepeatable(tween(500, delayMillis = i * 140, easing = FastOutSlowInEasing),
+                            RepeatMode.Reverse), label = "dot$i")
+                    Box(Modifier.size(9.dp).graphicsLayer { scaleX = scale; scaleY = scale }
+                        .clip(CircleShape)
+                        .background(if (dark) Color.White else MaterialTheme.colorScheme.primary))
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Text("正在加载歌词" + ".".repeat(dots),
+                color = (if (dark) Color.Gray else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = alpha))
+        }
+    }
 }
 
 @Composable
@@ -100,10 +131,11 @@ fun Artwork(bitmap: Bitmap?, modifier: Modifier = Modifier, corner: Int = 24) {
 
 @Composable
 fun LyricsView(lines: List<Pair<Long, String>>, posMs: Long, modifier: Modifier = Modifier,
-               dark: Boolean = false, onSeek: ((Long) -> Unit)? = null) {
+               dark: Boolean = false, loading: Boolean = false, onSeek: ((Long) -> Unit)? = null) {
     if (lines.isEmpty()) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Text("暂无歌词 · 正在按歌名匹配 LRCLIB 歌词库",
+        if (loading) LyricsLoading(modifier, dark)
+        else Box(modifier, contentAlignment = Alignment.Center) {
+            Text("暂无歌词",
                 color = if (dark) Color.Gray else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center)
         }
@@ -112,7 +144,7 @@ fun LyricsView(lines: List<Pair<Long, String>>, posMs: Long, modifier: Modifier 
     val current = TimeLogic.lyricIndexAt(lines, posMs)
     val listState = rememberLazyListState()
     LaunchedEffect(current) {
-        if (current >= 0) listState.animateScrollToItem((current - 2).coerceAtLeast(0))
+        if (current >= 0) listState.animateScrollToItem((current - 2).coerceAtLeast(0), scrollOffset = -40)
     }
     LazyColumn(modifier, state = listState, horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(vertical = 60.dp),
@@ -124,12 +156,17 @@ fun LyricsView(lines: List<Pair<Long, String>>, posMs: Long, modifier: Modifier 
                 active -> MaterialTheme.colorScheme.primary
                 dark -> Color.Gray
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
-            }, label = "lyric")
+            }, animationSpec = tween(450), label = "lyricColor")
+            val scale by animateFloatAsState(if (active) 1.12f else 0.96f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessLow), label = "lyricScale")
+            val lineAlpha by animateFloatAsState(if (active) 1f else 0.55f,
+                animationSpec = tween(450), label = "lyricAlpha")
             Text(line.second, color = color, textAlign = TextAlign.Center,
-                fontSize = if (active) 21.sp else 16.sp,
+                fontSize = 18.sp,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp)
-                    .alpha(if (active) 1f else 0.65f)
+                    .graphicsLayer { scaleX = scale; scaleY = scale; alpha = lineAlpha }
                     .clickable(enabled = onSeek != null) { onSeek?.invoke(line.first) })
         }
     }
@@ -152,71 +189,80 @@ fun MusicScreen() {
         if (hasPermission) songs = withContext(Dispatchers.IO) { LocalLibrary.query(ctx) }
     }
     val now = rememberNow(1000)
+    val view = LocalView.current
     val info = activeNow()
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("音乐", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                Text(now.format(DateTimeFormatter.ofPattern("HH:mm:ss · M月d日 EEEE", Locale.CHINA)),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-            }
-            SingleChoiceSegmentedButtonRow {
-                SegmentedButton(selected = source == 0, onClick = { source = 0 },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("本地") }
-                SegmentedButton(selected = source == 1, onClick = { source = 1 },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("其他软件") }
+    val filtered = songs.filter {
+        query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("音乐", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text(now.format(DateTimeFormatter.ofPattern("HH:mm:ss · M月d日 EEEE", Locale.CHINA)),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                }
+                SingleChoiceSegmentedButtonRow {
+                    SegmentedButton(selected = source == 0, onClick = { source = 0; Haptics.tick(view) },
+                        shape = SegmentedButtonDefaults.itemShape(0, 2)) {
+                        Text("本地", maxLines = 1, softWrap = false)
+                    }
+                    SegmentedButton(selected = source == 1, onClick = { source = 1; Haptics.tick(view) },
+                        shape = SegmentedButtonDefaults.itemShape(1, 2)) {
+                        Text("外部", maxLines = 1, softWrap = false)
+                    }
+                }
             }
         }
-        if (info != null) NowPlayingCard(info)
-        if (source == 0) {
-            if (!hasPermission) {
+        if (info != null) item { NowPlayingCard(info) }
+        if (source == 1) {
+            item { ExternalPanel() }
+        } else if (!hasPermission) {
+            item {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("需要「音乐和音频」权限才能扫描本地歌曲。只读你设备上的音乐, 不上传。")
                     Button(onClick = {
                         if (Build.VERSION.SDK_INT >= 33) permLauncher.launch(Manifest.permission.READ_MEDIA_AUDIO)
                     }) { Text("授予权限") }
                 }
-            } else {
+            }
+        } else {
+            item {
                 OutlinedTextField(query, { query = it }, placeholder = { Text("搜索歌曲 / 歌手") },
                     singleLine = true, shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp))
-                val filtered = songs.filter {
-                    query.isBlank() || it.title.contains(query, true) || it.artist.contains(query, true)
-                }
                 if (filtered.isEmpty()) {
                     Text(if (songs.isEmpty()) "没扫到本地音乐。把歌曲放进手机的 Music 文件夹再回来。"
                         else "没有匹配的歌曲。",
                         Modifier.padding(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                    items(filtered, key = { it.id }) { song ->
-                        val isCurrent = Player.current?.id == song.id
-                        ListItem(
-                            headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.onSurface,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal) },
-                            supportingContent = { Text("${song.artist} · ${TimeLogic.formatDuration(song.durationMs)}",
-                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            leadingContent = {
-                                var art by remember(song.id) { mutableStateOf<Bitmap?>(null) }
-                                LaunchedEffect(song.id) {
-                                    art = withContext(Dispatchers.IO) { LocalLibrary.loadArt(ctx, song) }
-                                }
-                                Artwork(art, Modifier.size(52.dp), corner = 12)
-                            },
-                            trailingContent = { if (isCurrent) Text(if (Player.playing) "▶" else "❚❚",
-                                color = MaterialTheme.colorScheme.primary) },
-                            modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable {
-                                Player.play(ctx, filtered, filtered.indexOf(song))
-                            }
-                        )
-                    }
-                }
             }
-        } else {
-            ExternalPanel(Modifier.weight(1f))
+            items(filtered, key = { it.id }) { song ->
+                val isCurrent = Player.current?.id == song.id
+                ListItem(
+                    headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (isCurrent) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal) },
+                    supportingContent = { Text("${song.artist} · ${TimeLogic.formatDuration(song.durationMs)}",
+                        maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = {
+                        var art by remember(song.id) { mutableStateOf<Bitmap?>(null) }
+                        LaunchedEffect(song.id) {
+                            art = withContext(Dispatchers.IO) { LocalLibrary.loadArt(ctx, song) }
+                        }
+                        Artwork(art, Modifier.size(52.dp), corner = 12)
+                    },
+                    trailingContent = { if (isCurrent) Text(if (Player.playing) "▶" else "❚❚",
+                        color = MaterialTheme.colorScheme.primary) },
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                        .clip(RoundedCornerShape(16.dp)).clickable {
+                            Haptics.tap(view)
+                            Player.play(ctx, filtered, filtered.indexOf(song))
+                        }
+                )
+            }
         }
     }
 }
@@ -224,8 +270,9 @@ fun MusicScreen() {
 @Composable
 fun NowPlayingCard(info: NowInfo) {
     val ctx = LocalContext.current
+    val view = LocalView.current
     val pos = rememberPosition(info.local, info.playing)
-    val lines = rememberLyrics(info.title, info.artist, info.durationMs)
+    val (lines, lyricsLoading) = rememberLyrics(info.title, info.artist, info.durationMs)
     var localArt by remember(info.title) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(info.title, info.local) {
         localArt = if (info.local) Player.current?.let {
@@ -254,7 +301,8 @@ fun NowPlayingCard(info: NowInfo) {
                         AssistChip(onClick = {}, label = { Text(info.source, fontSize = 11.sp) })
                     }
                 }
-                LyricsView(lines, pos, Modifier.fillMaxWidth().height(190.dp), onSeek = { target ->
+                LyricsView(lines, pos, Modifier.fillMaxWidth().height(190.dp), loading = lyricsLoading, onSeek = { target ->
+                    Haptics.tick(view)
                     if (info.local) Player.seekTo(target)
                     else ExternalNow.controller?.transportControls?.seekTo(target)
                 })
@@ -279,17 +327,19 @@ fun NowPlayingCard(info: NowInfo) {
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (info.local) {
-                        IconButton(onClick = { Player.shuffle = !Player.shuffle }) {
+                        IconButton(onClick = { Haptics.tick(view); Player.shuffle = !Player.shuffle }) {
                             Text("⇄", fontSize = 20.sp,
                                 color = if (Player.shuffle) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     IconButton(onClick = {
+                        Haptics.tap(view)
                         if (info.local) Player.prev()
                         else ExternalNow.controller?.transportControls?.skipToPrevious()
                     }, Modifier.size(52.dp)) { Text("⏮", fontSize = 24.sp) }
                     FilledIconButton(onClick = {
+                        Haptics.confirm(view)
                         if (info.local) Player.toggle()
                         else ExternalNow.controller?.transportControls?.let {
                             if (info.playing) it.pause() else it.play()
@@ -298,11 +348,12 @@ fun NowPlayingCard(info: NowInfo) {
                         Text(if (info.playing) "❚❚" else "▶", fontSize = 26.sp)
                     }
                     IconButton(onClick = {
+                        Haptics.tap(view)
                         if (info.local) Player.next()
                         else ExternalNow.controller?.transportControls?.skipToNext()
                     }, Modifier.size(52.dp)) { Text("⏭", fontSize = 24.sp) }
                     if (info.local) {
-                        IconButton(onClick = { Player.repeatMode = (Player.repeatMode + 1) % 3 }) {
+                        IconButton(onClick = { Haptics.tick(view); Player.repeatMode = (Player.repeatMode + 1) % 3 }) {
                             Text(listOf("↻", "↻¹", "↻∞")[Player.repeatMode], fontSize = 18.sp,
                                 color = if (Player.repeatMode > 0) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -355,123 +406,6 @@ fun ScreenClockEntry(onEnter: () -> Unit) {
                 OutlinedButton(onClick = {
                     try { ctx.startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) } catch (e: Exception) { }
                 }) { Text("打开屏保设置") }
-            }
-        }
-    }
-}
-
-@Composable
-fun ScreenClock(use24h: Boolean, showSeconds: Boolean, onExit: () -> Unit) {
-    val ctx = LocalContext.current
-    val view = LocalView.current
-    val now = rememberNow(200)
-    var showControls by remember { mutableStateOf(true) }
-    var style by remember { mutableIntStateOf(prefs(ctx).getInt("screen_style", 0)) } // 0数字 1模拟 2AMOLED
-    var brightness by remember { mutableFloatStateOf(0.6f) }
-    val info = activeNow()
-    val pos = rememberPosition(info?.local ?: true, info?.playing ?: false)
-    val lines = rememberLyrics(info?.title ?: "", info?.artist ?: "", info?.durationMs ?: 0)
-    val lyricIdx = TimeLogic.lyricIndexAt(lines, pos)
-
-    DisposableEffect(Unit) {
-        val activity = ctx as? android.app.Activity
-        val window = activity?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        controller?.hide(WindowInsetsCompat.Type.systemBars())
-        controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            val attrs = window?.attributes; attrs?.screenBrightness = -1f; window?.attributes = attrs
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-    LaunchedEffect(brightness) {
-        val window = (ctx as? android.app.Activity)?.window
-        val attrs = window?.attributes; attrs?.screenBrightness = brightness; window?.attributes = attrs
-    }
-    LaunchedEffect(showControls) {
-        if (showControls) { delay(4000); showControls = false }
-    }
-    // 防烧屏微移
-    val shiftX = ((now.minute % 5) - 2) * 3
-    val shiftY = ((now.minute % 3) - 1) * 3
-    Box(Modifier.fillMaxSize().background(Color.Black)
-        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-            indication = null) { showControls = !showControls }) {
-        Column(Modifier.fillMaxSize().offset(x = shiftX.dp, y = shiftY.dp).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            if (style == 1) {
-                AnalogClock(now, Modifier.size(300.dp), color = Color.White)
-                Spacer(Modifier.height(16.dp))
-            }
-            Text(now.format(DateTimeFormatter.ofPattern(timePattern(use24h, showSeconds), Locale.CHINA)),
-                color = if (style == 2) Color(0xFF9E9E9E) else Color.White,
-                fontSize = if (style == 1) 56.sp else 92.sp, fontWeight = FontWeight.Light)
-            Text(now.format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)),
-                color = Color.Gray, fontSize = 20.sp)
-            val nextAlarm = remember(now.minute) {
-                AlarmStore.load(ctx).filter { it.enabled }
-                    .map { TimeLogic.nextTrigger(it.hour, it.minute, it.days) }.minOrNull()
-            }
-            if (nextAlarm != null) {
-                Spacer(Modifier.height(8.dp))
-                Text("⏰ " + nextAlarm.format(DateTimeFormatter.ofPattern("M月d日 HH:mm")),
-                    color = Color(0xFF8A8A8A), fontSize = 16.sp)
-            }
-            if (info != null) {
-                Spacer(Modifier.height(36.dp))
-                Text("♪ ${info.title} · ${info.artist}", color = Color(0xFFBDBDBD),
-                    fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(12.dp))
-                if (lyricIdx >= 0) {
-                    Text(lines[lyricIdx].second, color = Color.White, fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    lines.getOrNull(lyricIdx + 1)?.let {
-                        Spacer(Modifier.height(8.dp))
-                        Text(it.second, color = Color.Gray, fontSize = 18.sp, textAlign = TextAlign.Center)
-                    }
-                } else if (lines.isEmpty()) {
-                    Text("暂无歌词", color = Color.DarkGray, fontSize = 16.sp)
-                }
-            }
-        }
-        if (showControls) {
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.75f)).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("数字", "模拟", "AMOLED省电").forEachIndexed { i, label ->
-                        FilterChip(selected = style == i, onClick = {
-                            style = i; prefs(ctx).edit().putInt("screen_style", i).apply()
-                        }, label = { Text(label) })
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("亮度", color = Color.White)
-                    Slider(brightness, { brightness = it }, valueRange = 0.05f..1f,
-                        modifier = Modifier.weight(1f))
-                }
-                if (info != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                        IconButton(onClick = {
-                            if (info.local) Player.prev()
-                            else ExternalNow.controller?.transportControls?.skipToPrevious()
-                        }) { Text("⏮", color = Color.White, fontSize = 24.sp) }
-                        IconButton(onClick = {
-                            if (info.local) Player.toggle()
-                            else ExternalNow.controller?.transportControls?.let {
-                                if (info.playing) it.pause() else it.play()
-                            }
-                        }) { Text(if (info.playing) "❚❚" else "▶", color = Color.White, fontSize = 24.sp) }
-                        IconButton(onClick = {
-                            if (info.local) Player.next()
-                            else ExternalNow.controller?.transportControls?.skipToNext()
-                        }) { Text("⏭", color = Color.White, fontSize = 24.sp) }
-                    }
-                }
-                OutlinedButton(onClick = onExit, Modifier.fillMaxWidth()) { Text("退出屏显") }
             }
         }
     }

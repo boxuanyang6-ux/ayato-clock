@@ -96,6 +96,7 @@ val ALL_CITIES = listOf(
 fun App() {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
+    val view = LocalView.current
     var screenClock by remember { mutableStateOf(false) }
     var use24h by remember { mutableStateOf(prefs(ctx).getBoolean("24h", true)) }
     var showSeconds by remember { mutableStateOf(prefs(ctx).getBoolean("seconds", true)) }
@@ -108,7 +109,7 @@ fun App() {
         bottomBar = {
             NavigationBar {
                 tabs.forEachIndexed { i, label ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i },
+                    NavigationBarItem(selected = tab == i, onClick = { tab = i; Haptics.tick(view) },
                         icon = { Text(listOf("◷", "⏰", "⏱", "◔", "♪", "▦")[i], fontSize = 18.sp) },
                         label = { Text(label) })
                 }
@@ -307,7 +308,8 @@ fun AlarmScreen() {
                                 .format(DateTimeFormatter.ofPattern("M月d日 HH:mm")),
                                 color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
                         }
-                        Switch(alarm.enabled, onCheckedChange = { on ->
+                        val alarmView = LocalView.current
+                        Switch(alarm.enabled, onCheckedChange = { on -> Haptics.confirm(alarmView)
                             if (on && Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -317,7 +319,8 @@ fun AlarmScreen() {
                 }
             }
         }
-        FloatingActionButton(onClick = { editing = null; showEditor = true },
+        val fabView = LocalView.current
+        FloatingActionButton(onClick = { Haptics.tap(fabView); editing = null; showEditor = true },
             Modifier.align(Alignment.BottomEnd).padding(20.dp)) { Text("＋", fontSize = 24.sp) }
     }
     if (showEditor) {
@@ -385,11 +388,14 @@ fun StopwatchScreen() {
             fontFamily = FontFamily.Monospace)
         Spacer(Modifier.height(32.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            val swView = LocalView.current
             OutlinedButton(onClick = {
+                Haptics.tick(swView)
                 if (running) laps = listOf(elapsed) + laps
                 else { elapsed = 0; baseElapsed = 0; laps = emptyList() }
             }, Modifier.size(width = 110.dp, height = 56.dp)) { Text(if (running) "计圈" else "重置") }
             Button(onClick = {
+                Haptics.confirm(swView)
                 if (running) { baseElapsed = elapsed; running = false }
                 else { startAt = SystemClock.elapsedRealtime(); running = true }
             }, Modifier.size(width = 130.dp, height = 56.dp)) { Text(if (running) "暂停" else "开始", fontSize = 18.sp) }
@@ -457,7 +463,9 @@ fun TimerScreen() {
                 Scheduler.cancel(ctx, Scheduler.TIMER_ID)
                 running = false; totalMs = 0; remainMs = 0
             }, Modifier.size(width = 110.dp, height = 56.dp)) { Text("取消") }
+            val timerView = LocalView.current
             Button(onClick = {
+                Haptics.confirm(timerView)
                 when {
                     running -> { pausedRemain = remainMs; running = false; Scheduler.cancel(ctx, Scheduler.TIMER_ID) }
                     totalMs > 0 -> {
